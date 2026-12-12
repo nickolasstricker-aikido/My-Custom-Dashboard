@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { HBarChart, SeverityBar, StatTile } from "@/components/Charts";
 import { SEV_COLOR, SeverityChip } from "@/components/Severity";
+import { WebhookFeed } from "@/components/WebhookFeed";
 import { ISSUE_TYPE_LABELS } from "@/lib/aikido/types";
 import type { DashboardData } from "@/lib/aikido/operations";
 
@@ -67,6 +68,8 @@ export default function DashboardPage() {
       </div>
 
       {error && <div className="alert error">Could not load dashboard: {error}</div>}
+
+      <WebhookFeed />
 
       {data && (
         <>

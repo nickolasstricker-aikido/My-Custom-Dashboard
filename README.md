@@ -49,13 +49,14 @@ app/
   page.tsx                 Dashboard
   issues/page.tsx          Issue triage and write actions
   explorer/page.tsx        API explorer
-  api/                     Server routes (dashboard, issues, actions, explorer, calls, demo reset)
+  api/                     Server routes (dashboard, issues, actions, explorer, calls, webhooks, demo reset)
 components/                Shell, API console, charts, severity chip
 lib/aikido/
   client.ts                OAuth token and request wrapper (live or demo)
   operations.ts            Dashboard aggregation
   mock.ts                  Demo-mode data and endpoint emulation
   log.ts                   In-memory call log
+  webhooks.ts              In-memory store of the last 20 webhooks
 lib/catalog.ts             Explorer endpoint allowlist
 ```
 

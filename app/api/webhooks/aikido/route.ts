@@ -1,49 +1,51 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { getWebhooks, recordWebhook } from "@/lib/aikido/webhooks";
 
 export const dynamic = "force-dynamic";
 
-interface AikidoWebhook {
-  event?: string;
-  created_at?: number | string;
-  dispatched_at?: number | string;
-  payload?: {
-    issue_id?: number | string;
-    type?: string;
-    severity_score?: number;
-    severity?: string;
-    status?: string;
-  };
-}
-
-function isValidSignature(rawBody: string, signature: string | null, secret: string): boolean {
-  if (!signature) return false;
+function isValidSignature(rawBody: string, signature: string, secret: string): boolean {
   const expected = Buffer.from(createHmac("sha256", secret).update(rawBody).digest("hex"));
   const received = Buffer.from(signature);
   // timingSafeEqual throws when the lengths differ.
   return received.length === expected.length && timingSafeEqual(received, expected);
 }
 
+export function GET() {
+  return NextResponse.json({ events: getWebhooks() });
+}
+
 export async function POST(request: NextRequest) {
   // The signature covers the exact bytes sent, so verify before parsing.
   const rawBody = await request.text();
 
+  // Demo behavior: requests without a signature header are accepted even when a
+  // secret is set, so this does NOT authenticate senders. Before relying on these
+  // events for anything real, reject requests where `signature` is missing.
   const secret = process.env.AIKIDO_WEBHOOK_SECRET;
-  if (secret && !isValidSignature(rawBody, request.headers.get("X-Aikido-Webhook-Signature"), secret)) {
+  const signature = request.headers.get("X-Aikido-Webhook-Signature");
+  if (secret && signature && !isValidSignature(rawBody, signature, secret)) {
+    console.warn("[aikido webhook] rejected: invalid signature");
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let body: AikidoWebhook | null;
+  let data;
   try {
-    body = JSON.parse(rawBody);
+    data = rawBody ? JSON.parse(rawBody) : {};
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    return NextResponse.json({ error: "Expected a JSON object" }, { status: 400 });
+    console.error("[aikido webhook] invalid JSON:", JSON.stringify(rawBody));
+    return NextResponse.json({ error: "Invalid JSON", rawBody }, { status: 400 });
   }
 
-  const { event, created_at, dispatched_at, payload } = body;
+  const event = typeof data?.event === "string" && data.event ? data.event : "unknown";
+  const payload = data?.payload;
+  recordWebhook({
+    event,
+    signature: !signature ? "unsigned" : secret ? "verified" : "unchecked",
+    headers: request.headers,
+    body: data,
+  });
+
   // Stringified so payload values can't inject extra log lines.
   console.log(
     "[aikido webhook]",
@@ -54,10 +56,10 @@ export async function POST(request: NextRequest) {
       severity: payload?.severity,
       severity_score: payload?.severity_score,
       status: payload?.status,
-      created_at,
-      dispatched_at,
+      created_at: data?.created_at,
+      dispatched_at: data?.dispatched_at,
     }),
   );
 
-  return NextResponse.json({ received: true });
+  return NextResponse.json({ received: true, event });
 }
