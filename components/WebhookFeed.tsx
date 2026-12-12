@@ -1,11 +1,46 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SEV_COLOR, SeverityChip } from "@/components/Severity";
 import type { Severity } from "@/lib/aikido/types";
 import type { WebhookEvent } from "@/lib/aikido/webhooks";
 
 const ENDPOINT = "/api/webhooks/aikido";
 const POLL_MS = 3000;
+const MAX_EVENTS = 200;
+const STORAGE_KEY = "aikido-webhook-feed";
+
+interface SavedFeed {
+  events: WebhookEvent[];
+  /** Events received at or before this time were cleared by the user. */
+  clearedAt: number;
+}
+
+function loadFeed(): SavedFeed {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+    if (Array.isArray(saved?.events)) return { events: saved.events, clearedAt: Number(saved.clearedAt) || 0 };
+  } catch {
+    /* storage unavailable or corrupt: start empty */
+  }
+  return { events: [], clearedAt: 0 };
+}
+
+function saveFeed(feed: SavedFeed) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(feed));
+  } catch {
+    /* storage unavailable or full: the feed still works until reload */
+  }
+}
+
+/** Adds unseen events, newest first. Returns `prev` itself when nothing is new, so React skips the render. */
+function mergeEvents(prev: WebhookEvent[], incoming: WebhookEvent[], clearedAt: number): WebhookEvent[] {
+  const seen = new Set(prev.map((e) => e.id));
+  const oldestKept = prev.length >= MAX_EVENTS ? prev[prev.length - 1].receivedAt : 0;
+  const fresh = incoming.filter((e) => !seen.has(e.id) && e.receivedAt > clearedAt && e.receivedAt >= oldestKept);
+  if (!fresh.length) return prev;
+  return [...fresh, ...prev].sort((a, b) => b.receivedAt - a.receivedAt).slice(0, MAX_EVENTS);
+}
 
 const SAMPLES = [
   { type: "open_source", severity: "critical", severity_score: 95 },
@@ -39,11 +74,17 @@ function issueFields(body: unknown) {
   };
 }
 
-/** Live feed of webhooks received by this app, polled from the server. */
+/**
+ * Live feed of webhooks received by this app, polled from the server.
+ *
+ * Polls are merged into what is already shown, never swapped in: on serverless hosts each
+ * instance has its own in-memory list, so consecutive polls can return different events.
+ */
 export function WebhookFeed() {
   const [events, setEvents] = useState<WebhookEvent[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const clearedAt = useRef(0);
   const [pollError, setPollError] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
@@ -51,7 +92,8 @@ export function WebhookFeed() {
     try {
       const res = await fetch(ENDPOINT, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setEvents((await res.json()).events);
+      const { events: incoming } = (await res.json()) as { events: WebhookEvent[] };
+      setEvents((prev) => mergeEvents(prev, incoming, clearedAt.current));
       setPollError(false);
     } catch {
       setPollError(true);
@@ -59,10 +101,25 @@ export function WebhookFeed() {
   }, []);
 
   useEffect(() => {
+    const saved = loadFeed();
+    clearedAt.current = saved.clearedAt;
+    setEvents((prev) => mergeEvents(prev, saved.events, saved.clearedAt));
     refresh();
     const t = setInterval(refresh, POLL_MS);
     return () => clearInterval(t);
   }, [refresh]);
+
+  useEffect(() => {
+    if (events.length) saveFeed({ events, clearedAt: clearedAt.current });
+  }, [events]);
+
+  const clear = () => {
+    // Server timestamps, not the browser clock, so clock skew can't hide new events.
+    clearedAt.current = events[0]?.receivedAt ?? clearedAt.current;
+    saveFeed({ events: [], clearedAt: clearedAt.current });
+    setEvents([]);
+    setOpenId(null);
+  };
 
   const simulate = async () => {
     setSending(true);
@@ -90,8 +147,9 @@ export function WebhookFeed() {
           <span className="dot" style={{ background: pollError ? "var(--danger)" : "var(--good)" }} />
           {pollError ? "Reconnecting…" : "Listening"}
         </span>
-        <span className="card-sub">POST {ENDPOINT} · last 20 events</span>
+        <span className="card-sub">POST {ENDPOINT} · {events.length} {events.length === 1 ? "event" : "events"}</span>
         <span className="spacer" />
+        <button className="btn" onClick={clear} disabled={events.length === 0}>Clear</button>
         <button className="btn" onClick={simulate} disabled={sending}>
           {sending ? "Sending…" : "Simulate Webhook Event"}
         </button>
