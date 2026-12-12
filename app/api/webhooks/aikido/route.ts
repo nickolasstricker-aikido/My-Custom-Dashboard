@@ -19,13 +19,12 @@ export async function POST(request: NextRequest) {
   // The signature covers the exact bytes sent, so verify before parsing.
   const rawBody = await request.text();
 
-  // Demo behavior: requests without a signature header are accepted even when a
-  // secret is set, so this does NOT authenticate senders. Before relying on these
-  // events for anything real, reject requests where `signature` is missing.
-  const secret = process.env.AIKIDO_WEBHOOK_SECRET;
+  // Verification is on only when a secret is configured. Once it is, a missing
+  // signature is rejected too; otherwise omitting the header would bypass the check.
+  const secret = process.env.AIKIDO_WEBHOOK_SECRET?.trim();
   const signature = request.headers.get("X-Aikido-Webhook-Signature");
-  if (secret && signature && !isValidSignature(rawBody, signature, secret)) {
-    console.warn("[aikido webhook] rejected: invalid signature");
+  if (secret && !(signature && isValidSignature(rawBody, signature, secret))) {
+    console.warn("[aikido webhook] rejected:", signature ? "invalid signature" : "missing signature");
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
