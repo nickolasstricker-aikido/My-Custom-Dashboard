@@ -42,27 +42,6 @@ function mergeEvents(prev: WebhookEvent[], incoming: WebhookEvent[], clearedAt: 
   return [...fresh, ...prev].sort((a, b) => b.receivedAt - a.receivedAt).slice(0, MAX_EVENTS);
 }
 
-const SAMPLES = [
-  { type: "open_source", severity: "critical", severity_score: 95 },
-  { type: "leaked_secret", severity: "high", severity_score: 82 },
-  { type: "sast", severity: "medium", severity_score: 55 },
-  { type: "iac", severity: "low", severity_score: 20 },
-];
-
-function samplePayload() {
-  const now = Math.floor(Date.now() / 1000);
-  return {
-    event: "issue.open.created",
-    created_at: now,
-    dispatched_at: now,
-    payload: {
-      issue_id: Math.floor(100000 + Math.random() * 900000),
-      ...SAMPLES[Math.floor(Math.random() * SAMPLES.length)],
-      status: "open",
-    },
-  };
-}
-
 // Anyone can POST any JSON to the receiver, so nothing about the body's shape is assumed.
 function issueFields(body: unknown) {
   const payload = (body as { payload?: Record<string, unknown> } | null)?.payload;
@@ -83,10 +62,8 @@ function issueFields(body: unknown) {
 export function WebhookFeed() {
   const [events, setEvents] = useState<WebhookEvent[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
   const clearedAt = useRef(0);
   const [pollError, setPollError] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -121,24 +98,6 @@ export function WebhookFeed() {
     setOpenId(null);
   };
 
-  const simulate = async () => {
-    setSending(true);
-    setSendError(null);
-    try {
-      const res = await fetch(ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(samplePayload()),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      await refresh();
-    } catch (e) {
-      setSendError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSending(false);
-    }
-  };
-
   return (
     <section className="card" aria-label="Live Aikido Webhooks">
       <div className="row" style={{ marginBottom: 14 }}>
@@ -150,15 +109,10 @@ export function WebhookFeed() {
         <span className="card-sub">POST {ENDPOINT} · {events.length} {events.length === 1 ? "event" : "events"}</span>
         <span className="spacer" />
         <button className="btn" onClick={clear} disabled={events.length === 0}>Clear</button>
-        <button className="btn" onClick={simulate} disabled={sending}>
-          {sending ? "Sending…" : "Simulate Webhook Event"}
-        </button>
       </div>
 
-      {sendError && <div className="alert error" style={{ marginBottom: 14 }}>Could not send event: {sendError}</div>}
-
       {events.length === 0 ? (
-        <div className="muted">No webhooks received yet. Trigger one from Aikido, or simulate an event.</div>
+        <div className="muted">No webhooks received yet. Events sent by Aikido will appear here.</div>
       ) : (
         <div style={{ maxHeight: 420, overflow: "auto" }}>
           <table>
