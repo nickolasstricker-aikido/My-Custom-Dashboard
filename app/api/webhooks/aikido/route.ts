@@ -36,7 +36,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON", rawBody }, { status: 400 });
   }
 
-  const event = typeof data?.event === "string" && data.event ? data.event : "unknown";
+  // Aikido sends the event name as `event_type`; `event` is kept as a fallback.
+  const eventName = data?.event_type ?? data?.event;
+  const event = typeof eventName === "string" && eventName ? eventName : "unknown";
   const payload = data?.payload;
   recordWebhook({
     event,
@@ -51,6 +53,7 @@ export async function POST(request: NextRequest) {
     JSON.stringify({
       event,
       issue_id: payload?.issue_id,
+      issue_group_id: payload?.issue_group_id,
       type: payload?.type,
       severity: payload?.severity,
       severity_score: payload?.severity_score,
